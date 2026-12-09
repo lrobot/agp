@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -227,4 +230,54 @@ func TestModelPrefixStripping(t *testing.T) {
 	if !strings.HasSuffix(got, "default:Hydrogen (Medium)") {
 		t.Fatalf("got %q", got)
 	}
+}
+
+// Windows tooling often writes a UTF-8 BOM; the renderer must ignore it.
+func TestRunStatusLineToleratesBOM(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "with-bom.json")
+	body := []byte(`{"terminal_width":80,"email":"abcd@x.com"}`)
+	if err := os.WriteFile(path, append([]byte{0xEF, 0xBB, 0xBF}, body...), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	oldStdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = oldStdin })
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open fixture: %v", err)
+	}
+	defer file.Close()
+	os.Stdin = file
+
+	out := captureStdout(t, func() { runStatusLine() })
+	if strings.Contains(out, statusUnavail) {
+		t.Fatalf("BOM was not tolerated: %q", out)
+	}
+	if !strings.Contains(out, "a*d") || !strings.Contains(out, "default:unknown") {
+		t.Fatalf("unexpected render: %q", out)
+	}
+}
+
+// captureStdout runs fn and returns everything it wrote to os.Stdout.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	os.Stdout = writer
+	defer func() { os.Stdout = old }()
+
+	done := make(chan string, 1)
+	go func() {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(reader)
+		done <- buf.String()
+	}()
+
+	fn()
+	_ = writer.Close()
+	return <-done
 }

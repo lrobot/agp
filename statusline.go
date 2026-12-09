@@ -112,9 +112,13 @@ var (
 
 const (
 	fallbackCols  = 80
-	fieldSep      = "\u001f" // kept for parity with the shell implementation
 	statusUnavail = "agy: statusline unavailable"
 )
+
+// utf8BOM is stripped before parsing. Windows tooling (PowerShell's
+// Encoding.UTF8, some editors) happily prepends it, and a BOM would otherwise
+// turn every render into the fallback line.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // runStatusLine renders one status line from the JSON on stdin.
 func runStatusLine() int {
@@ -123,6 +127,7 @@ func runStatusLine() int {
 		fmt.Println(statusUnavail)
 		return 0
 	}
+	raw = bytes.TrimPrefix(raw, utf8BOM)
 	var in statusLineInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		fmt.Println(statusUnavail)
