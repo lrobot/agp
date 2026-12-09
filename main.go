@@ -52,6 +52,7 @@ Usage:
   agp --from-aisw           import every profile from an aisw install
   agp -r, --restore         restore the credential live before the first switch
   agp -w, --wipe <name>     delete a saved account
+  agp statusline            render the CLI status line from JSON on stdin
   agp -h, --help            this help
   agp --version             print the agp version
 
@@ -111,6 +112,8 @@ func run(args []string) int {
 		return must(wipe(name))
 	case "-r", "--restore":
 		return must(restoreLive())
+	case "statusline":
+		return runStatusLine()
 	case "--from-aisw":
 		return must(importAISW())
 	case "-a", "--add":

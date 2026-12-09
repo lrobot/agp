@@ -51,6 +51,30 @@ agp -i <name>            从系统钥匙串/secret-service 导入
 agp --from-aisw          从 aisw 导入全部 profile
 agp -r                   恢复切换前的 live 凭证
 agp -w <name>            删除账号及其隔离 HOME
+agp statusline           从 stdin 的 JSON 渲染状态栏
+```
+
+## 状态栏（statusline）
+
+Antigravity CLI 会把会话 JSON 从 stdin 喂给 `statusLine.command`，渲染它打印的第一行。
+原来的实现是 `statusline.sh`（bash + jq + tput），在 Windows 上跑不起来：裸路径的
+`.sh` 无法执行（文件关联无效 → `exit status 1 (stderr: )`），WSL 里没有 jq，
+msys2 里也没有 jq，`tput` 又没有 terminfo。
+
+`agp statusline` 是同一套布局逻辑的 Go 移植，**三个平台用同一个命令字符串**：
+
+```json
+"statusLine": { "type": "command", "command": "agp statusline", "enabled": true }
+```
+
+不依赖 bash / jq / tput，也不需要 `~` 展开；agp 已经通过 mise 安装，命令天然在 PATH 上。
+
+移植严格对齐原行为：CJK/emoji 双宽、`…` 截断、取最紧的额度窗口、`5h`/`weekly` 标签、
+六档按宽度降级、`terminal_width` 优先于 `COLUMNS`、窄屏退化成 `left,right`。验证方式：
+
+```bash
+./scripts/statusline-parity.sh <fixtures-dir>   # 与旧 statusline.sh 逐字节对比
+mise run check                                  # 冻结的期望值测试
 ```
 
 ## 代理
@@ -93,4 +117,5 @@ vault、隔离 HOME、`.live-before-switch.token` 全部沿用原路径，无需
 | `cred.go` | token 编解码、钥匙串读取、名称校验、0600 写入 |
 | `vault.go` | status/save/wipe/restore/import/aisw |
 | `launch.go` | 共享切换、隔离 HOME、登录、env 构造 |
+| `statusline.go` | 状态栏渲染（jq 实现的移植） |
 | `exec_unix.go` / `exec_windows.go` | 进程替换与子进程启动的差异 |
