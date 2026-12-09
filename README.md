@@ -1,0 +1,96 @@
+# agp (Go)
+
+`agp` 切换 Antigravity 的 Google 账号，同时保持一份共享 HOME。这是原
+`~/.local/bin/agp` bash 脚本的 Go 重写版：同样的命令行、同样的数据布局、
+同样的行为，但**一个静态二进制、零运行时依赖、三平台通用**。
+
+## 为什么重写
+
+| | bash 版 | Go 版 |
+|---|---|---|
+| 运行时依赖 | bash + `python3`（解析 token JSON） | 无 |
+| Windows | 不可用 | 支持（单 exe） |
+| 安装方式 | 手工放 `~/.local/bin` | `mise use -g github:lrobot/agp` |
+| 产物 | 13 KB 脚本 | 2.6–3.0 MB 静态二进制 |
+| 交叉编译 | — | `GOOS`/`GOARCH` 两个环境变量 |
+
+行为与原脚本一一对应：`AGP_VAULT`、`AGP_HOMES`、`AGY_PROXY`、`AGP_NO_RUN`、
+`AISW_HOME`、`AGP_STRIP_VARS` 全部沿用；vault 文件仍是 `<vault>/<name>.token`
+（0600），隔离 HOME 仍在 `<homes>/<name>`，token 仍写到
+`~/.gemini/antigravity-cli/antigravity-oauth-token`。
+
+## 构建与测试
+
+```bash
+mise run check          # go vet + go test
+mise run build 0.1.0    # 六平台产物到 dist/
+mise run install-local  # 只编译本机并覆盖 ~/.local/bin/agp
+```
+
+## 发布与安装
+
+```bash
+mise run release 0.1.0            # 构建 + tag + 推送 + gh release create
+mise use -g github:lrobot/agp@0.1.0
+mise exec -- agp --version        # 验证
+```
+
+资产命名 `agp-<os>-<arch>[.exe]`，正好是 mise `github:` 后端自动打分的格式。
+
+## 使用
+
+```text
+agp                      显示当前账号与 vault
+agp <name> [args...]     切到 <name>（共享 HOME），然后启动
+agp switch <name>        只切换，不启动
+agp -j <name> [args...]  独立 HOME 启动，多账号可并发
+agp -s <name>            把当前 live 凭证存成 <name>
+agp -l                   列出已保存账号
+agp -a <name>            交互登录新账号并保存
+agp -i <name>            从系统钥匙串/secret-service 导入
+agp --from-aisw          从 aisw 导入全部 profile
+agp -r                   恢复切换前的 live 凭证
+agp -w <name>            删除账号及其隔离 HOME
+```
+
+## 代理
+
+`AGY_PROXY` 会同时写入 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`，例如
+`AGY_PROXY=socks5h://host:7890`。
+
+只影响**构建机**的网络配置（Go 工具链自身的代理）：
+
+```sh
+export ALL_PROXY=socks5://proxy:7890          # Go 不认 socks5h 这个 scheme，
+export GOPROXY=https://goproxy.cn,direct      # 但 socks5 会把域名交给代理解析
+```
+
+## Windows 已知限制
+
+- `-j` 隔离模式靠符号链接共享 `conversations`/`brain` 等目录。非管理员且未开
+  Developer Mode 时符号链接会失败，此时 agp 打印一行警告，让该目录保留私有副本，
+  不会中断运行。
+- `--import` 在 Windows 返回明确错误：agp 强制 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`，
+  token 文件本身就是权威来源，不需要从钥匙串导入。
+- 无法 `exec` 替换进程，启动走子进程，退出码与输出透传。
+
+## 从 bash 版迁移
+
+```bash
+agp -l                      # 先看当前状态
+mise run install-local      # 用二进制覆盖 ~/.local/bin/agp
+agp -l                      # 输出应与之前一致（vault 与 live 凭证未改变）
+```
+
+vault、隔离 HOME、`.live-before-switch.token` 全部沿用原路径，无需迁移数据。
+
+## 代码结构
+
+| 文件 | 职责 |
+|---|---|
+| `main.go` | 参数分发、帮助文本、退出码 |
+| `paths.go` | 所有路径与环境变量解析、strip 列表 |
+| `cred.go` | token 编解码、钥匙串读取、名称校验、0600 写入 |
+| `vault.go` | status/save/wipe/restore/import/aisw |
+| `launch.go` | 共享切换、隔离 HOME、登录、env 构造 |
+| `exec_unix.go` / `exec_windows.go` | 进程替换与子进程启动的差异 |
