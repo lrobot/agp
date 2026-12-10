@@ -28,7 +28,7 @@ echo "==> tagging $TAG"
 git tag -a "$TAG" -m "agp $VERSION"
 
 echo "==> pushing $TAG to $REPO"
-git push origin "refs/tags/$TAG"
+git -c http.version=HTTP/1.1 push origin "refs/tags/$TAG"
 
 echo "==> creating GitHub release"
 gh release create "$TAG" \
