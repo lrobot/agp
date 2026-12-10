@@ -92,12 +92,14 @@ agp usage --json --models  # 组合
 
 ```text
 account  live  gemini-weekly  gemini-5h  3p-weekly  3p-5h  plan
-aron                   24.8%       100%       100%   100%  Google AI Pro (g1-pro-tier)
-hd         *           56.3%          -          -      -  Antigravity Starter Quota (g1-plus-tier)
-lyh                    77.1%       100%       100%   100%  Google AI Pro (g1-pro-tier)
+aron           24.8% (3d5h)   100% (5h)  100%  100%  Google AI Pro (g1-pro-tier)
+hd             56.3% (6d3h)      -          -     -  Antigravity Starter Quota (g1-plus-tier)
+qq       *     68.7% (4d)     100% (5h)  100%  100%  Google AI Pro (g1-pro-tier)
 
-fetched 2026-12-10T09:07:54+08:00  (* = live credential)
+fetched 2026-12-10T09:24:43+08:00  (* = live credential)
 ```
+
+百分比右边紧跟的是**剩余重置时间**，紧凑格式：`45m` / `6.5h` / `3d7h` / `4d`（整点不带 `.0`，整天的省略 `0h`）。API 没返回 `resetTime` 的窗口只显示百分比。
 
 - vault 为空时退回只查 live 凭证
 - `--json` / `--yaml` 此时是 `{"fetched_at":..., "accounts":[<单账号结构>...]}`，每个账号同为 snake_case
@@ -112,7 +114,7 @@ fetched 2026-12-10T09:07:54+08:00  (* = live credential)
 | `plan` | 优先 `paidTier`，回退 `currentTier` |
 | `project_id` | `loadCodeAssist` 返回的项目 |
 | `fetched_at` | RFC3339 时间戳 |
-| `groups[].buckets[]` | 额度窗口：`remaining_fraction` / `remaining_percent` / `reset_in_seconds` |
+| `groups[].buckets[]` | 额度窗口：`remaining_fraction` / `remaining_percent` / `reset_in`（紧凑）/ `reset_in_seconds` |
 | `models[]` | 仅在 `--models` 时出现 |
 | `errors[]` | 部分失败不中断（例如免费套餐的 quota summary 403） |
 

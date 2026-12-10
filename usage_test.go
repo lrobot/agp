@@ -135,16 +135,20 @@ func TestPercentAndSpans(t *testing.T) {
 		t.Fatalf("percent = %v", got)
 	}
 	cases := map[int64]string{
+		0:      "",
 		59:     "0m",
 		300:    "5m",
-		3600:   "1h 0m",
 		3510:   "58m",
-		90000:  "1d 1h",
-		190000: "2d 4h",
+		3600:   "1h",
+		5400:   "1.5h",
+		23400:  "6.5h",
+		90000:  "1d1h",
+		190000: "2d4h",
+		273600: "3d4h",
 	}
 	for seconds, want := range cases {
-		if got := humanSpan(seconds); got != want {
-			t.Fatalf("humanSpan(%d) = %q want %q", seconds, got, want)
+		if got := compactSpan(seconds); got != want {
+			t.Fatalf("compactSpan(%d) = %q want %q", seconds, got, want)
 		}
 	}
 	if _, readable := resetIn("2099-01-01T00:00:00Z"); readable == "" {
@@ -195,7 +199,7 @@ func sampleReport() usageReport {
 				RemainingFraction: 0.6872045,
 				RemainingPercent:  68.7,
 				ResetTime:         "2026-12-14T02:19:18Z",
-				ResetIn:           "4d 1h",
+				ResetIn:           "4d1h",
 				ResetInSeconds:    351058,
 			}},
 		}},
@@ -204,7 +208,7 @@ func sampleReport() usageReport {
 			Name:              "Gemini 4 Hydrogen",
 			RemainingFraction: 1,
 			RemainingPercent:  100,
-			ResetIn:           "5h 0m",
+			ResetIn:           "5h",
 			Recommended:       true,
 			Thinking:          true,
 		}},
@@ -219,9 +223,9 @@ func TestFormatUsageText(t *testing.T) {
 		"plan     Google AI Pro (g1-pro-tier)",
 		"project  proj-123",
 		"Gemini Models",
-		"[##############------] Weekly Limit Remaining: 68.7% left",
-		"resets in 4d 1h",
+		"[##############------] Weekly Limit Remaining: 68.7% (4d1h) left",
 		"gemini-4-hydrogen",
+		"100% (5h) left",
 		"[recommended,thinking]",
 		"warnings",
 		"quota_summary: needs a paid subscription",
@@ -484,8 +488,8 @@ func TestVaultAccountsSkipsHiddenAndNonTokens(t *testing.T) {
 func TestBucketColumnsAndCells(t *testing.T) {
 	reports := []usageReport{
 		{Account: "aron", Groups: []usageGroup{{Buckets: []usageBucket{
-			{ID: "gemini-weekly", RemainingPercent: 24.8},
-			{ID: "gemini-5h", RemainingPercent: 100},
+			{ID: "gemini-weekly", RemainingPercent: 24.8, ResetIn: "3d4h"},
+			{ID: "gemini-5h", RemainingPercent: 100, ResetIn: "5h"},
 		}}}},
 		{Account: "bw", Groups: []usageGroup{{Buckets: []usageBucket{
 			{ID: "gemini-weekly", RemainingPercent: 100},
@@ -496,7 +500,7 @@ func TestBucketColumnsAndCells(t *testing.T) {
 	if strings.Join(columns, ",") != "gemini-weekly,gemini-5h" {
 		t.Fatalf("columns = %v", columns)
 	}
-	if got := bucketCell(reports[0], "gemini-5h"); got != "100%" {
+	if got := bucketCell(reports[0], "gemini-5h"); got != "100% (5h)" {
 		t.Fatalf("cell = %q", got)
 	}
 	if got := bucketCell(reports[1], "gemini-5h"); got != "-" {
@@ -512,7 +516,7 @@ func TestFormatUsageTable(t *testing.T) {
 				Account: "aron",
 				Plan:    "Google AI Pro (g1-pro-tier)",
 				Groups: []usageGroup{{Buckets: []usageBucket{
-					{ID: "gemini-weekly", RemainingPercent: 24.8},
+					{ID: "gemini-weekly", RemainingPercent: 24.8, ResetIn: "3d4h"},
 				}}},
 			},
 			{
@@ -520,7 +524,7 @@ func TestFormatUsageTable(t *testing.T) {
 				Plan:    "Google AI Pro (g1-pro-tier)",
 				Live:    true,
 				Groups: []usageGroup{{Buckets: []usageBucket{
-					{ID: "gemini-weekly", RemainingPercent: 68.7},
+					{ID: "gemini-weekly", RemainingPercent: 68.7, ResetIn: "6.5h"},
 				}}},
 			},
 			{
@@ -537,8 +541,8 @@ func TestFormatUsageTable(t *testing.T) {
 		"live",
 		"gemini-weekly",
 		"plan",
-		"24.8%",
-		"68.7%",
+		"24.8% (3d4h)",
+		"68.7% (6.5h)",
 		"Google AI Pro (g1-pro-tier)",
 		"Antigravity Starter Quota (g1-plus-tier)",
 		"(* = live credential)",

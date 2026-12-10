@@ -39,10 +39,7 @@ func formatUsageText(r usageReport) string {
 			}
 			for _, bucket := range group.Buckets {
 				fmt.Fprintf(&out, "  %s %s: %s left\n",
-					progressBar(bucket.RemainingFraction), bucket.Name, formatPercent(bucket.RemainingPercent))
-				if bucket.ResetIn != "" {
-					fmt.Fprintf(&out, "  resets in %s\n", bucket.ResetIn)
-				}
+					progressBar(bucket.RemainingFraction), bucket.Name, percentWithSpan(bucket.RemainingPercent, bucket.ResetIn))
 			}
 		}
 	} else if len(r.Errors) == 0 {
@@ -52,10 +49,8 @@ func formatUsageText(r usageReport) string {
 	if len(r.Models) > 0 {
 		out.WriteString("\nmodels\n")
 		for _, model := range r.Models {
-			line := fmt.Sprintf("  %-28s %s %6s left", model.ID, progressBar(model.RemainingFraction), formatPercent(model.RemainingPercent))
-			if model.ResetIn != "" {
-				line += ", resets " + model.ResetIn
-			}
+			line := fmt.Sprintf("  %-28s %s %6s left",
+				model.ID, progressBar(model.RemainingFraction), percentWithSpan(model.RemainingPercent, model.ResetIn))
 			if flags := modelFlags(model); flags != "" {
 				line += "  [" + flags + "]"
 			}
@@ -71,6 +66,23 @@ func formatUsageText(r usageReport) string {
 	}
 
 	return out.String()
+}
+
+// parenSpan wraps a countdown for table cells, or returns "" when absent.
+func parenSpan(span string) string {
+	if span == "" {
+		return ""
+	}
+	return "(" + span + ")"
+}
+
+// percentWithSpan renders "68.7% (4d1h)" so the countdown sits right after the
+// number, and "68.7%" when the API reported no reset time.
+func percentWithSpan(p float64, span string) string {
+	if span == "" {
+		return formatPercent(p)
+	}
+	return formatPercent(p) + " (" + span + ")"
 }
 
 // progressBar draws a fixed-width bar; unknown values render as question marks.
@@ -261,81 +273,112 @@ func isPlainYAML(s string) bool {
 // ---- multi-account text ----------------------------------------------------
 
 // formatUsageTable renders one row per account, with a column per quota window.
+// Each cell is "68.7% (4d1h)": the percentage is right-aligned inside its
+// column and the countdown follows it.
 func formatUsageTable(all usageAllReport) string {
 	var out strings.Builder
 
 	columns := bucketColumns(all.Accounts)
 
-	headers := make([]string, 0, len(columns)+3)
-	headers = append(headers, "account", "live")
-	headers = append(headers, columns...)
-	headers = append(headers, "plan")
+	pctWidth := make([]int, len(columns))
+	spanWidth := make([]int, len(columns))
+	type rowCells struct {
+		pct  []string
+		span []string
+	}
+	rows := make([]rowCells, 0, len(all.Accounts))
 
-	rows := make([][]string, 0, len(all.Accounts))
 	for _, report := range all.Accounts {
-		row := make([]string, 0, len(columns)+3)
-		row = append(row, report.Account)
-		if report.Live {
-			row = append(row, "*")
-		} else {
-			row = append(row, "")
+		cells := rowCells{pct: make([]string, len(columns)), span: make([]string, len(columns))}
+		for i, column := range columns {
+			cells.pct[i], cells.span[i] = bucketParts(report, column)
+			if len(cells.pct[i]) > pctWidth[i] {
+				pctWidth[i] = len(cells.pct[i])
+			}
+			if len(cells.span[i]) > spanWidth[i] {
+				spanWidth[i] = len(cells.span[i])
+			}
 		}
-		for _, column := range columns {
-			row = append(row, bucketCell(report, column))
+		rows = append(rows, cells)
+	}
+
+	// Width of each bucket column covers both the percentage and the span.
+	columnWidth := make([]int, len(columns))
+	for i := range columns {
+		columnWidth[i] = pctWidth[i]
+		if spanWidth[i] > 0 {
+			columnWidth[i] += 1 + spanWidth[i]
+		}
+	}
+
+	accountWidth := len("account")
+	for _, report := range all.Accounts {
+		if len(report.Account) > accountWidth {
+			accountWidth = len(report.Account)
+		}
+	}
+
+	// header
+	var head strings.Builder
+	head.WriteString(padRight("account", accountWidth))
+	head.WriteString("  " + padRight("live", 4))
+	for i, column := range columns {
+		head.WriteString("  " + padRight(column, columnWidth[i]))
+	}
+	head.WriteString("  plan")
+	out.WriteString(strings.TrimRight(head.String(), " ") + "\n")
+
+	for index, report := range all.Accounts {
+		var line strings.Builder
+		line.WriteString(padRight(report.Account, accountWidth))
+		line.WriteString("  ")
+		if report.Live {
+			line.WriteString(padRight("*", 4))
+		} else {
+			line.WriteString(padRight("", 4))
+		}
+		cells := rows[index]
+		for i := range columns {
+			cell := padLeft(cells.pct[i], pctWidth[i])
+			if spanWidth[i] > 0 {
+				cell += " " + padRight(cells.span[i], spanWidth[i])
+			}
+			line.WriteString("  " + padRight(cell, columnWidth[i]))
 		}
 		plan := report.Plan
 		if plan == "" {
 			plan = "-"
 		}
-		row = append(row, plan)
-		rows = append(rows, row)
-	}
-
-	widths := make([]int, len(headers))
-	for i, header := range headers {
-		widths[i] = len(header)
-	}
-	for _, row := range rows {
-		for i, cell := range row {
-			if len(cell) > widths[i] {
-				widths[i] = len(cell)
-			}
-		}
-	}
-
-	writeRow := func(cells []string) {
-		var line strings.Builder
-		for i, cell := range cells {
-			if i > 0 {
-				line.WriteString("  ")
-			}
-			padded := cell
-			// Percentages and the live marker read better right-aligned.
-			if i > 0 && i < len(columns)+2 {
-				padded = strings.Repeat(" ", widths[i]-len(cell)) + cell
-			} else {
-				padded = cell + strings.Repeat(" ", widths[i]-len(cell))
-			}
-			line.WriteString(padded)
-		}
+		line.WriteString("  " + plan)
 		out.WriteString(strings.TrimRight(line.String(), " ") + "\n")
-	}
-
-	writeRow(headers)
-	for _, row := range rows {
-		writeRow(row)
 	}
 
 	out.WriteString("\nfetched " + all.FetchedAt + "  (* = live credential)\n")
 
 	if notices := collectNotices(all.Accounts); len(notices) > 0 {
 		out.WriteString("\nwarnings\n")
-		for _, line := range notices {
-			out.WriteString("  " + line + "\n")
+		for _, notice := range notices {
+			out.WriteString("  " + notice + "\n")
 		}
 	}
 
 	return out.String()
+}
+
+// padLeft right-aligns a cell.
+func padLeft(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return strings.Repeat(" ", width-len(s)) + s
+}
+
+// padRight left-aligns a cell.
+func padRight(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-len(s))
 }
 
 // bucketColumns returns the union of bucket ids, in first-seen order.
@@ -356,16 +399,25 @@ func bucketColumns(reports []usageReport) []string {
 	return columns
 }
 
-// bucketCell renders one percentage, or "-" when the account lacks that window.
-func bucketCell(report usageReport, column string) string {
+// bucketParts returns the percentage and the countdown for one column.
+func bucketParts(report usageReport, column string) (string, string) {
 	for _, group := range report.Groups {
 		for _, bucket := range group.Buckets {
 			if bucket.ID == column {
-				return formatPercent(bucket.RemainingPercent)
+				return formatPercent(bucket.RemainingPercent), parenSpan(bucket.ResetIn)
 			}
 		}
 	}
-	return "-"
+	return "-", ""
+}
+
+// bucketCell renders one percentage (with countdown), or "-" when absent.
+func bucketCell(report usageReport, column string) string {
+	pct, span := bucketParts(report, column)
+	if span == "" {
+		return pct
+	}
+	return pct + " " + span
 }
 
 // collectNotices flattens per-account warnings into "account: scope: message".

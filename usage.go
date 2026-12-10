@@ -926,23 +926,30 @@ func resetIn(resetAt string) (int64, string) {
 		return 0, "now"
 	}
 	seconds := int64(delta.Round(time.Second).Seconds())
-	return seconds, humanSpan(seconds)
+	return seconds, compactSpan(seconds)
 }
 
-// humanSpan renders a duration as 3d 4h / 4h 5m / 5m.
-func humanSpan(seconds int64) string {
-	minutes := seconds / 60
-	days := minutes / (60 * 24)
-	hours := (minutes % (60 * 24)) / 60
-	mins := minutes % 60
-	switch {
-	case days > 0:
-		return fmt.Sprintf("%dd %dh", days, hours)
-	case hours > 0:
-		return fmt.Sprintf("%dh %dm", hours, mins)
-	default:
-		return fmt.Sprintf("%dm", mins)
+// compactSpan renders a countdown the way a status field wants it: 3d7h /
+// 6.5h / 45m. Days keep the hour component (3d7h); under a day it switches to
+// decimal hours so 6h30m becomes 6.5h; under an hour it is plain minutes.
+func compactSpan(seconds int64) string {
+	if seconds <= 0 {
+		return ""
 	}
+	minutes := seconds / 60
+	if days := minutes / (60 * 24); days > 0 {
+		hours := (minutes % (60 * 24)) / 60
+		if hours == 0 {
+			return fmt.Sprintf("%dd", days)
+		}
+		return fmt.Sprintf("%dd%dh", days, hours)
+	}
+	if hours := float64(seconds) / 3600; hours >= 1 {
+		text := strconv.FormatFloat(hours, 'f', 1, 64)
+		text = strings.TrimSuffix(text, ".0")
+		return text + "h"
+	}
+	return fmt.Sprintf("%dm", minutes)
 }
 
 const usageHelpText = `Usage: agp usage [name] [--json|--yaml] [--models]
