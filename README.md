@@ -77,6 +77,36 @@ msys2 里也没有 jq，`tput` 又没有 terminfo。
 mise run check                                  # 冻结的期望值测试
 ```
 
+## 额度查询（usage）
+
+```bash
+agp usage                  # 当前 live 账号的额度（人类可读）
+agp usage qq               # 指定 vault 账号
+agp usage --json           # 脚本用 JSON
+agp usage --yaml           # 脚本用 YAML
+agp usage --models         # 附加每个模型的剩余额度
+agp usage --json --models  # 组合
+```
+
+输出契约（`--json` / `--yaml` 字段一致，均为 snake_case）：
+
+| 字段 | 含义 |
+|---|---|
+| `account` / `email` | vault 账号名（live 凭证为 `(live)`）与邮箱 |
+| `plan` | 优先 `paidTier`，回退 `currentTier` |
+| `project_id` | `loadCodeAssist` 返回的项目 |
+| `fetched_at` | RFC3339 时间戳 |
+| `groups[].buckets[]` | 额度窗口：`remaining_fraction` / `remaining_percent` / `reset_in_seconds` |
+| `models[]` | 仅在 `--models` 时出现 |
+| `errors[]` | 部分失败不中断（例如免费套餐的 quota summary 403） |
+
+行为说明：
+
+- 凭证过期时自动用 `refresh_token` 续期（OAuth token endpoint），**并把新凭证写回** vault 文件或 live 文件，以免轮换后的 refresh token 丢失；写入保留文件里 agp 不认识的字段。
+- 默认打 `daily-cloudcode-pa.googleapis.com`，失败回退 `cloudcode-pa.googleapis.com`；可用 `AGP_BASE_URL` 覆盖。
+- 代理沿用启动器那套：`AGY_PROXY` / `ANTIGRAVITY_PROXY` / `ALL_PROXY`，支持 http(s) 与 socks5（`socks5h` 自动映射）。
+- User-Agent 是 CLI 指纹（服务端按版本决定可见的模型）；可用 `AGP_USER_AGENT` 覆盖。
+
 ## 代理
 
 `AGY_PROXY` 会同时写入 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`，例如
@@ -118,4 +148,6 @@ vault、隔离 HOME、`.live-before-switch.token` 全部沿用原路径，无需
 | `vault.go` | status/save/wipe/restore/import/aisw |
 | `launch.go` | 共享切换、隔离 HOME、登录、env 构造 |
 | `statusline.go` | 状态栏渲染（jq 实现的移植） |
+| `usage.go` | 额度查询：凭证续期、API 调用、报告组装 |
+| `usage_render.go` | 文本渲染 + 内置 YAML 编码器 |
 | `exec_unix.go` / `exec_windows.go` | 进程替换与子进程启动的差异 |
