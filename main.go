@@ -54,7 +54,7 @@ Usage:
   agp -w, --wipe <name>     delete a saved account
   agp statusline            render the CLI status line from JSON on stdin
   agp usage [name] [--json|--yaml] [--models]
-                            show quota for the live account or a saved one
+                            show quota: all saved accounts, or just one
   agp -h, --help            this help
   agp --version             print the agp version
 

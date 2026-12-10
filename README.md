@@ -80,13 +80,29 @@ mise run check                                  # 冻结的期望值测试
 ## 额度查询（usage）
 
 ```bash
-agp usage                  # 当前 live 账号的额度（人类可读）
-agp usage qq               # 指定 vault 账号
+agp usage                  # 所有已保存账号（表格），live 账号标 *
+agp usage qq               # 只查指定 vault 账号（详细格式）
 agp usage --json           # 脚本用 JSON
 agp usage --yaml           # 脚本用 YAML
 agp usage --models         # 附加每个模型的剩余额度
 agp usage --json --models  # 组合
 ```
+
+不带账号名时的表格输出（列由各账号实际拥有的额度窗口并集决定）：
+
+```text
+account  live  gemini-weekly  gemini-5h  3p-weekly  3p-5h  plan
+aron                   24.8%       100%       100%   100%  Google AI Pro (g1-pro-tier)
+hd         *           56.3%          -          -      -  Antigravity Starter Quota (g1-plus-tier)
+lyh                    77.1%       100%       100%   100%  Google AI Pro (g1-pro-tier)
+
+fetched 2026-12-10T09:07:54+08:00  (* = live credential)
+```
+
+- vault 为空时退回只查 live 凭证
+- `--json` / `--yaml` 此时是 `{"fetched_at":..., "accounts":[<单账号结构>...]}`，每个账号同为 snake_case
+- `--models` 在多账号模式下只进入 JSON/YAML（文本表格不展开模型）
+- 单个账号查询失败不会中断其余账号，错误汇总在 `warnings` / `errors[]`；仅当**全部**失败时退出码为 1
 
 输出契约（`--json` / `--yaml` 字段一致，均为 snake_case）：
 

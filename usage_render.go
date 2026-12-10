@@ -129,6 +129,9 @@ func usageYAML(r usageReport) string {
 		writeYAMLKV(&b, 0, "endpoint", yamlScalar(r.Endpoint))
 	}
 	writeYAMLKV(&b, 0, "fetched_at", yamlScalar(r.Fetched))
+	if r.Live {
+		writeYAMLKV(&b, 0, "live", "true")
+	}
 
 	if len(r.Groups) == 0 {
 		b.WriteString("groups: []\n")
@@ -253,4 +256,151 @@ func isPlainYAML(s string) bool {
 		return false
 	}
 	return true
+}
+
+// ---- multi-account text ----------------------------------------------------
+
+// formatUsageTable renders one row per account, with a column per quota window.
+func formatUsageTable(all usageAllReport) string {
+	var out strings.Builder
+
+	columns := bucketColumns(all.Accounts)
+
+	headers := make([]string, 0, len(columns)+3)
+	headers = append(headers, "account", "live")
+	headers = append(headers, columns...)
+	headers = append(headers, "plan")
+
+	rows := make([][]string, 0, len(all.Accounts))
+	for _, report := range all.Accounts {
+		row := make([]string, 0, len(columns)+3)
+		row = append(row, report.Account)
+		if report.Live {
+			row = append(row, "*")
+		} else {
+			row = append(row, "")
+		}
+		for _, column := range columns {
+			row = append(row, bucketCell(report, column))
+		}
+		plan := report.Plan
+		if plan == "" {
+			plan = "-"
+		}
+		row = append(row, plan)
+		rows = append(rows, row)
+	}
+
+	widths := make([]int, len(headers))
+	for i, header := range headers {
+		widths[i] = len(header)
+	}
+	for _, row := range rows {
+		for i, cell := range row {
+			if len(cell) > widths[i] {
+				widths[i] = len(cell)
+			}
+		}
+	}
+
+	writeRow := func(cells []string) {
+		var line strings.Builder
+		for i, cell := range cells {
+			if i > 0 {
+				line.WriteString("  ")
+			}
+			padded := cell
+			// Percentages and the live marker read better right-aligned.
+			if i > 0 && i < len(columns)+2 {
+				padded = strings.Repeat(" ", widths[i]-len(cell)) + cell
+			} else {
+				padded = cell + strings.Repeat(" ", widths[i]-len(cell))
+			}
+			line.WriteString(padded)
+		}
+		out.WriteString(strings.TrimRight(line.String(), " ") + "\n")
+	}
+
+	writeRow(headers)
+	for _, row := range rows {
+		writeRow(row)
+	}
+
+	out.WriteString("\nfetched " + all.FetchedAt + "  (* = live credential)\n")
+
+	if notices := collectNotices(all.Accounts); len(notices) > 0 {
+		out.WriteString("\nwarnings\n")
+		for _, line := range notices {
+			out.WriteString("  " + line + "\n")
+		}
+	}
+
+	return out.String()
+}
+
+// bucketColumns returns the union of bucket ids, in first-seen order.
+func bucketColumns(reports []usageReport) []string {
+	seen := make(map[string]bool, 4)
+	columns := make([]string, 0, 4)
+	for _, report := range reports {
+		for _, group := range report.Groups {
+			for _, bucket := range group.Buckets {
+				if seen[bucket.ID] {
+					continue
+				}
+				seen[bucket.ID] = true
+				columns = append(columns, bucket.ID)
+			}
+		}
+	}
+	return columns
+}
+
+// bucketCell renders one percentage, or "-" when the account lacks that window.
+func bucketCell(report usageReport, column string) string {
+	for _, group := range report.Groups {
+		for _, bucket := range group.Buckets {
+			if bucket.ID == column {
+				return formatPercent(bucket.RemainingPercent)
+			}
+		}
+	}
+	return "-"
+}
+
+// collectNotices flattens per-account warnings into "account: scope: message".
+func collectNotices(reports []usageReport) []string {
+	var lines []string
+	for _, report := range reports {
+		for _, notice := range report.Errors {
+			lines = append(lines, report.Account+": "+notice.Scope+": "+notice.Message)
+		}
+	}
+	return lines
+}
+
+// ---- multi-account YAML ----------------------------------------------------
+
+// usageAllYAML renders the multi-account report. Each account reuses the same
+// field names as the single-account output, nested under "accounts".
+func usageAllYAML(all usageAllReport) string {
+	var b strings.Builder
+	writeYAMLKV(&b, 0, "fetched_at", yamlScalar(all.FetchedAt))
+	if len(all.Accounts) == 0 {
+		b.WriteString("accounts: []\n")
+		return b.String()
+	}
+	b.WriteString("accounts:\n")
+	for _, report := range all.Accounts {
+		body := usageYAML(report)
+		lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+		for i, line := range lines {
+			if i == 0 {
+				fmt.Fprintf(&b, "  - %s\n", line)
+				continue
+			}
+			b.WriteString("    " + line + "\n")
+		}
+	}
+	return b.String()
 }

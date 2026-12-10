@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,6 +60,7 @@ type usageReport struct {
 	Project  string        `json:"project_id,omitempty"`
 	Endpoint string        `json:"endpoint,omitempty"`
 	Fetched  string        `json:"fetched_at"`
+	Live     bool          `json:"live,omitempty"`
 	Groups   []usageGroup  `json:"groups"`
 	Models   []usageModel  `json:"models,omitempty"`
 	Errors   []usageNotice `json:"errors,omitempty"`
@@ -96,6 +98,12 @@ type usageModel struct {
 type usageNotice struct {
 	Scope   string `json:"scope"`
 	Message string `json:"message"`
+}
+
+// usageAllReport is the container for `agp usage` without an account name.
+type usageAllReport struct {
+	FetchedAt string        `json:"fetched_at"`
+	Accounts  []usageReport `json:"accounts"`
 }
 
 // ---- flags -----------------------------------------------------------------
@@ -151,6 +159,13 @@ func runUsage(args []string) int {
 		return fail(err)
 	}
 
+	// No account name and a populated vault: report every saved account.
+	if opts.account == "" {
+		if accounts := vaultAccounts(); len(accounts) > 0 {
+			return runUsageAll(opts, accounts)
+		}
+	}
+
 	source, err := openUsageCredential(opts.account)
 	if err != nil {
 		return fail(err)
@@ -173,6 +188,144 @@ func runUsage(args []string) int {
 
 	report := collectUsage(client, cred, opts)
 	return emitUsage(report, opts)
+}
+
+// runUsageAll queries every saved account and renders them together.
+func runUsageAll(opts usageOptions, accounts []string) int {
+	client := usageHTTPClient()
+	reports := collectAllUsage(client, accounts, opts)
+	live := liveEmail()
+
+	// Mark the single account whose credential matches the live one.
+	for i := range reports {
+		if reports[i].Email != "" && reports[i].Email == live {
+			reports[i].Live = true
+			break
+		}
+	}
+
+	all := usageAllReport{
+		FetchedAt: time.Now().Format(time.RFC3339),
+		Accounts:  reports,
+	}
+
+	switch {
+	case opts.json:
+		blob, err := json.MarshalIndent(all, "", "  ")
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(string(blob))
+	case opts.yaml:
+		fmt.Print(usageAllYAML(all))
+	default:
+		fmt.Print(formatUsageTable(all))
+	}
+
+	// Report a non-zero exit only when nothing worked at all.
+	failures := 0
+	for _, report := range reports {
+		if reportFailed(report) {
+			failures++
+		}
+	}
+	if failures == len(reports) && len(reports) > 0 {
+		return 1
+	}
+	return 0
+}
+
+// collectAllUsage runs the per-account queries with bounded concurrency, so a
+// slow account does not serialize the whole report.
+func collectAllUsage(client *http.Client, accounts []string, opts usageOptions) []usageReport {
+	const maxParallel = 4
+
+	reports := make([]usageReport, len(accounts))
+	sem := make(chan struct{}, maxParallel)
+	var wg sync.WaitGroup
+
+	for i, name := range accounts {
+		wg.Add(1)
+		go func(index int, account string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			source, err := openUsageCredential(account)
+			if err != nil {
+				reports[index] = usageReport{
+					Account: account,
+					Fetched: time.Now().Format(time.RFC3339),
+					Groups:  []usageGroup{},
+					Errors:  []usageNotice{{Scope: "credential", Message: err.Error()}},
+				}
+				return
+			}
+			cred, err := source.load()
+			if err != nil {
+				reports[index] = usageReport{
+					Account: account,
+					Fetched: time.Now().Format(time.RFC3339),
+					Groups:  []usageGroup{},
+					Errors:  []usageNotice{{Scope: "credential", Message: err.Error()}},
+				}
+				return
+			}
+			if err := cred.ensureFresh(client); err != nil {
+				reports[index] = usageReport{
+					Account: account,
+					Email:   cred.email,
+					Fetched: time.Now().Format(time.RFC3339),
+					Groups:  []usageGroup{},
+					Errors:  []usageNotice{{Scope: "token", Message: err.Error()}},
+				}
+				return
+			}
+			if cred.dirty {
+				if err := source.save(cred.raw); err != nil {
+					fmt.Fprintf(os.Stderr, "agp: warning: could not persist refreshed token for %s: %v\n", account, err)
+				}
+			}
+			reports[index] = collectUsage(client, cred, opts)
+		}(i, name)
+	}
+
+	wg.Wait()
+	return reports
+}
+
+// reportFailed reports whether an account produced nothing usable.
+func reportFailed(r usageReport) bool {
+	return r.Plan == "" && len(r.Groups) == 0 && len(r.Errors) > 0
+}
+
+// vaultAccounts lists saved account names, sorted.
+func vaultAccounts() []string {
+	p := resolvePaths()
+	entries, err := os.ReadDir(p.vault)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".token") {
+			continue
+		}
+		names = append(names, strings.TrimSuffix(name, ".token"))
+	}
+	sort.Strings(names)
+	return names
+}
+
+// liveEmail returns the email of the live credential, or "" when absent.
+func liveEmail() string {
+	p := resolvePaths()
+	data, err := os.ReadFile(p.live)
+	if err != nil {
+		return ""
+	}
+	return credEmail(data)
 }
 
 // emitUsage prints the report in the requested format.
@@ -794,10 +947,12 @@ func humanSpan(seconds int64) string {
 
 const usageHelpText = `Usage: agp usage [name] [--json|--yaml] [--models]
 
-Show the Antigravity quota for the live credential, or for a saved account.
+Show Antigravity quota. With no account name, every saved account is queried
+and reported together (the live one is marked); with a name, only that account.
+If the vault is empty, the live credential is used instead.
 
 Arguments:
-  name        saved account from the vault (default: the live credential)
+  name        saved account from the vault (default: all saved accounts)
 
 Flags:
   -j, --json    machine-readable JSON

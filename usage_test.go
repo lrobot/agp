@@ -456,3 +456,148 @@ func TestOAuthClientDecodes(t *testing.T) {
 		t.Fatalf("client secret looks truncated: %d bytes", len(secret))
 	}
 }
+
+func TestVaultAccountsSkipsHiddenAndNonTokens(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"b.token", "a.token", ".hidden.token", "notes.txt", ".live-before-switch.token"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(`{}`), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "dir.token"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	t.Setenv("AGP_VAULT", dir)
+	got := vaultAccounts()
+	want := []string{"a", "b"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+}
+
+func TestBucketColumnsAndCells(t *testing.T) {
+	reports := []usageReport{
+		{Account: "aron", Groups: []usageGroup{{Buckets: []usageBucket{
+			{ID: "gemini-weekly", RemainingPercent: 24.8},
+			{ID: "gemini-5h", RemainingPercent: 100},
+		}}}},
+		{Account: "bw", Groups: []usageGroup{{Buckets: []usageBucket{
+			{ID: "gemini-weekly", RemainingPercent: 100},
+		}}}},
+	}
+
+	columns := bucketColumns(reports)
+	if strings.Join(columns, ",") != "gemini-weekly,gemini-5h" {
+		t.Fatalf("columns = %v", columns)
+	}
+	if got := bucketCell(reports[0], "gemini-5h"); got != "100%" {
+		t.Fatalf("cell = %q", got)
+	}
+	if got := bucketCell(reports[1], "gemini-5h"); got != "-" {
+		t.Fatalf("missing window should render as -, got %q", got)
+	}
+}
+
+func TestFormatUsageTable(t *testing.T) {
+	all := usageAllReport{
+		FetchedAt: "2026-12-10T09:06:48+08:00",
+		Accounts: []usageReport{
+			{
+				Account: "aron",
+				Plan:    "Google AI Pro (g1-pro-tier)",
+				Groups: []usageGroup{{Buckets: []usageBucket{
+					{ID: "gemini-weekly", RemainingPercent: 24.8},
+				}}},
+			},
+			{
+				Account: "qq",
+				Plan:    "Google AI Pro (g1-pro-tier)",
+				Live:    true,
+				Groups: []usageGroup{{Buckets: []usageBucket{
+					{ID: "gemini-weekly", RemainingPercent: 68.7},
+				}}},
+			},
+			{
+				Account: "hd",
+				Plan:    "Antigravity Starter Quota (g1-plus-tier)",
+				Errors:  []usageNotice{{Scope: "quota_summary", Message: "needs a paid subscription"}},
+			},
+		},
+	}
+
+	got := formatUsageTable(all)
+	for _, want := range []string{
+		"account",
+		"live",
+		"gemini-weekly",
+		"plan",
+		"24.8%",
+		"68.7%",
+		"Google AI Pro (g1-pro-tier)",
+		"Antigravity Starter Quota (g1-plus-tier)",
+		"(* = live credential)",
+		"hd: quota_summary: needs a paid subscription",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("table is missing %q\n---\n%s", want, got)
+		}
+	}
+
+	// The live account is the only row with an asterisk in the live column.
+	rows := strings.Split(got, "\n")
+	var starred []string
+	for _, row := range rows {
+		fields := strings.Fields(row)
+		if len(fields) > 1 && fields[1] == "*" {
+			starred = append(starred, fields[0])
+		}
+	}
+	if len(starred) != 1 || starred[0] != "qq" {
+		t.Fatalf("live marker wrong: %v", starred)
+	}
+}
+
+func TestUsageAllYAML(t *testing.T) {
+	all := usageAllReport{
+		FetchedAt: "2026-12-10T09:06:48+08:00",
+		Accounts: []usageReport{{
+			Account: "qq",
+			Email:   "lrobot.qq@gmail.com",
+			Plan:    "Google AI Pro (g1-pro-tier)",
+			Fetched: "2026-12-10T09:06:48+08:00",
+			Live:    true,
+			Groups:  []usageGroup{},
+		}},
+	}
+	got := usageAllYAML(all)
+	for _, want := range []string{
+		"fetched_at: \"2026-12-10T09:06:48+08:00\"\n",
+		"accounts:\n",
+		"  - account: qq\n",
+		"    email: \"lrobot.qq@gmail.com\"\n",
+		"    live: true\n",
+		"    groups: []\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("yaml is missing %q\n---\n%s", want, got)
+		}
+	}
+}
+
+func TestReportFailed(t *testing.T) {
+	if !reportFailed(usageReport{Errors: []usageNotice{{Scope: "x", Message: "y"}}}) {
+		t.Fatal("errors without data must count as failed")
+	}
+	if reportFailed(usageReport{Plan: "p", Errors: []usageNotice{{Scope: "x", Message: "y"}}}) {
+		t.Fatal("partial success is not a failure")
+	}
+	if reportFailed(usageReport{Groups: []usageGroup{{Name: "g"}}}) {
+		t.Fatal("groups present is not a failure")
+	}
+}
