@@ -46,7 +46,8 @@ Usage:
   agp switch <name>         switch to <name> without launching Antigravity
   agp -j <name> [args...]   run <name> in its own isolated home (concurrent-safe)
   agp -s, --save <name>     save the CURRENT live credential as <name>
-  agp -l, --list            list saved accounts
+  agp -l, --list [--json]
+                            list saved accounts (--json for machine-readable output)
   agp -a, --add <name>      login a NEW account interactively, save as <name>
   agp -i, --import <name>   import current OS-store credential (keychain/secret-service)
   agp --from-aisw           import every profile from an aisw install
@@ -85,6 +86,10 @@ func run(args []string) int {
 		return cmdStatus()
 	}
 
+	if args[0] == "--json" && len(args) > 1 && (args[1] == "--list" || args[1] == "-l") {
+		args = append([]string{args[1], "--json"}, args[2:]...)
+	}
+
 	switch args[0] {
 	case "-h", "--help", "help":
 		fmt.Print(usageText)
@@ -93,7 +98,11 @@ func run(args []string) int {
 		fmt.Printf("agp %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
 		return 0
 	case "-l", "--list":
-		return cmdStatus()
+		opts, err := parseListArgs(args[1:])
+		if err != nil {
+			return fail(err)
+		}
+		return cmdList(opts.json)
 	case "-s", "--save":
 		name, err := requireName(args, "--save")
 		if err != nil {

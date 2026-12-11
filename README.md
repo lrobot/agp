@@ -45,7 +45,7 @@ agp <name> [args...]     切到 <name>（共享 HOME），然后启动
 agp switch <name>        只切换，不启动
 agp -j <name> [args...]  独立 HOME 启动，多账号可并发
 agp -s <name>            把当前 live 凭证存成 <name>
-agp -l                   列出已保存账号
+agp -l [--json]          列出已保存账号；--json 输出机器可读 JSON
 agp -a <name>            交互登录新账号并保存
 agp -i <name>            从系统钥匙串/secret-service 导入
 agp --from-aisw          从 aisw 导入全部 profile
@@ -53,6 +53,24 @@ agp -r                   恢复切换前的 live 凭证
 agp -w <name>            删除账号及其隔离 HOME
 agp statusline           从 stdin 的 JSON 渲染状态栏
 ```
+
+## 账号列表（list）
+
+`agp -l` 保持原有的文本状态输出。`agp -l --json`（或 `agp --json --list`）只输出
+JSON 到 stdout，方便脚本读取：
+
+```json
+{
+  "current": { "email": "active@example.com", "expiry": "2030-02-01T00:00:00Z" },
+  "accounts": [
+    { "name": "work", "email": "active@example.com", "expiry": "2030-02-01T00:00:00Z", "active": true }
+  ]
+}
+```
+
+账号按 `name` 排序，`active` 按凭证内容是否与 live 凭证一致判断，不依赖邮箱。
+vault 为空时 `accounts` 是 `[]`；没有 live 凭证时 `current.email` 和 `current.expiry`
+为空字符串。JSON 不包含 token、refresh token、文件路径或隐藏备份账号。
 
 ## 状态栏（statusline）
 
